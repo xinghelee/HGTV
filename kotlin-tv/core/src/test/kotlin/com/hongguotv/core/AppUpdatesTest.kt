@@ -58,6 +58,17 @@ class AppUpdatesTest {
         }
     }
 
+    @Test fun minVersionCodeMarksOlderBuildsAsRequired() {
+        val optional = AppUpdate.parse(json().toString())
+        assertEquals(0, optional.minVersionCode)
+        assertFalse(optional.requiredFor(1))
+        val required = AppUpdate.parse(json().put("minVersionCode", optional.versionCode - 1).toString())
+        assertTrue(required.requiredFor(optional.versionCode - 2))
+        assertFalse(required.requiredFor(optional.versionCode - 1))
+        assertThrows(Exception::class.java) {
+            AppUpdate.parse(json().put("minVersionCode", optional.versionCode + 1).toString())
+        }
+    }
     @Test fun metadataUsesOwnServerFirst() {
         val urls = mutableListOf<String>()
         repository { url -> urls += url; json().toString().toByteArray() }.use {

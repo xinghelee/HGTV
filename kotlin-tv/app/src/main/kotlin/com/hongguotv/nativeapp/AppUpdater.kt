@@ -65,6 +65,8 @@ class AppUpdater(
     private var retryAfter = 0L
     // Each app launch checks once, so a new release shows up the next time the app is opened.
     private var checkedThisLaunch = false
+    // A required update reappears on every launch until installed; optional ones stay in settings.
+    private var promptedThisLaunch = false
     private val auto
         get() = automatic
 
@@ -94,9 +96,9 @@ class AppUpdater(
                     val last = preferences.getLong("last_attempt", 0)
                     val update = available
                     when {
-                        // A verified download is offered once per version, only while browsing.
-                        update != null && ready &&
-                            preferences.getLong("prompted_version", 0) != update.versionCode -> prompt(update)
+                        // Only required updates interrupt browsing; optional ones wait in settings.
+                        update != null && ready && !promptedThisLaunch &&
+                            update.requiredFor(BuildConfig.VERSION_CODE.toLong()) -> prompt(update)
                         update != null && !ready && now >= retryAfter -> download()
                         !ready && (!checkedThisLaunch || now < last || now - last >= 6 * 60 * 60 * 1000L) -> check()
                     }
@@ -338,7 +340,12 @@ class AppUpdater(
     }
 
     private fun prompt(update: AppUpdate) {
-        preferences.edit().putLong("prompted_version", update.versionCode).apply()
+        promptedThisLaunch = true
+        updateStatus(
+            "当前版本已停止支持，请安装 ${update.versionName}",
+            (update.notes.takeIf { it.isNotBlank() }?.plus("\n\n") ?: "") + "确认后由系统覆盖安装，保留本机记录。",
+            summary = "需更新 ${update.versionName}",
+        )
         show(activity.currentFocus)
     }
 

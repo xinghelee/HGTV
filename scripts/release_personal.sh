@@ -12,6 +12,8 @@ SERVER_HOST=liquid-tokyo
 SERVER_DIR=/opt/hgtv/hgtv
 SSH="ssh -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o ConnectTimeout=10"
 notes="${1:-个人构建}"
+# HONGGUOTV_REQUIRED=1 makes every older install prompt for this release; otherwise the previous
+# floor is carried forward so a later optional release cannot hide an earlier required one.
 
 [[ -z "$(git status --porcelain)" ]] || { echo "Working tree not clean" >&2; exit 1; }
 export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
@@ -37,13 +39,15 @@ cp "$built/app-arm64-v8a-release.apk" "$out/hongguotv-kotlin-$version-android6-a
 size=$(stat -f %z "$out/$apk")
 sum=$(shasum -a 256 "$out/$apk" | cut -d' ' -f1)
 NOTES="$notes" VERSION="$version" CODE="$code" TAG="$tag" APK="$apk" SIZE="$size" SUM="$sum" \
-  COMMIT="$(git rev-parse HEAD)" python3 - > "$out/update.json" <<'PY'
+  COMMIT="$(git rev-parse HEAD)" REQUIRED="${HONGGUOTV_REQUIRED:-0}" \
+  PREVIOUS="$(curl -fsS --max-time 15 https://hg.xinghelee.com/hgtv/update.json)" python3 - > "$out/update.json" <<'PY'
 import json, os
 e = os.environ
 entry = dict(name=e['APK'], size=int(e['SIZE']), sha256=e['SUM'])
+floor = int(e['CODE']) if e['REQUIRED'] == '1' else int(json.loads(e['PREVIOUS']).get('minVersionCode', 0))
 print(json.dumps(dict(schema=1, packageName='com.hongguotv.nativeapp', versionCode=int(e['CODE']),
-    versionName=e['VERSION'], minSdk=23, tag=e['TAG'], sourceCommit=e['COMMIT'], notes=e['NOTES'],
-    apk=entry, platformApk=entry), ensure_ascii=False, indent=2))
+    versionName=e['VERSION'], minSdk=23, minVersionCode=floor, tag=e['TAG'], sourceCommit=e['COMMIT'],
+    notes=e['NOTES'], apk=entry, platformApk=entry), ensure_ascii=False, indent=2))
 PY
 (cd "$out" && shasum -a 256 *.apk update.json > SHA256SUMS)
 

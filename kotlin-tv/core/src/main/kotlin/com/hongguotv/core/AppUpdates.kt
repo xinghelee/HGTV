@@ -12,8 +12,11 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class AppUpdate(val versionCode: Long, val versionName: String, val minSdk: Int,
-                     val tag: String, val fileName: String, val size: Long, val sha256: String, val notes: String) {
+                     val tag: String, val fileName: String, val size: Long, val sha256: String, val notes: String,
+                     val minVersionCode: Long = 0) {
     fun newerThan(installed: Long, sdk: Int) = versionCode > installed && minSdk <= sdk
+    /** Installed builds below the manifest's floor must update; newer optional releases never prompt. */
+    fun requiredFor(installed: Long) = installed < minVersionCode
     val downloadUrl get() = "$RELEASES/download/$tag/$fileName"
     companion object {
         const val REPOSITORY = "xinghelee/HGTV"
@@ -25,8 +28,10 @@ data class AppUpdate(val versionCode: Long, val versionName: String, val minSdk:
             val platform = if (sdk >= 23) o.optJSONObject("platformApk") else null
             val apk = platform ?: o.getJSONObject("apk")
             val update = AppUpdate(o.getLong("versionCode"), o.getString("versionName"), if (platform != null) 23 else o.getInt("minSdk"),
-                o.getString("tag"), apk.getString("name"), apk.getLong("size"), apk.getString("sha256").lowercase(), o.optString("notes").take(1500))
+                o.getString("tag"), apk.getString("name"), apk.getLong("size"), apk.getString("sha256").lowercase(), o.optString("notes").take(1500),
+                o.optLong("minVersionCode", 0))
             require(update.versionCode in 1..Int.MAX_VALUE.toLong() && update.minSdk in 21..100)
+            require(update.minVersionCode in 0..update.versionCode)
             require(update.versionName.matches(Regex("[0-9][0-9A-Za-z.+-]{0,63}")))
             require(update.tag.matches(Regex("kotlin-v[0-9][0-9A-Za-z.+-]{0,80}")))
             require(update.fileName.matches(Regex("hongguotv-kotlin-[0-9][0-9A-Za-z.+-]{0,80}-android[568]\\.apk")))
