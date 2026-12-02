@@ -39,6 +39,8 @@ class AppUpdater(
     private val repository: AppUpdateSource = AppUpdateRepository(android.os.Build.VERSION.SDK_INT),
     private val idle: () -> Boolean,
 ) {
+    /** Called with true when an automatic prompt opens and false when it closes (e.g. to pause previews). */
+    var onPrompt: ((Boolean) -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val preferences = activity.getSharedPreferences("app_updates", Activity.MODE_PRIVATE)
@@ -65,7 +67,7 @@ class AppUpdater(
     private var retryAfter = 0L
     // Each app launch checks once, so a new release shows up the next time the app is opened.
     private var checkedThisLaunch = false
-    // A required update reappears on every launch until installed; optional ones stay in settings.
+    // A required update reappears on every launch until installed; an optional one is offered once per version.
     private var promptedThisLaunch = false
     private val auto
         get() = automatic
@@ -96,9 +98,9 @@ class AppUpdater(
                     val last = preferences.getLong("last_attempt", 0)
                     val update = available
                     when {
-                        // Only required updates interrupt browsing; optional ones wait in settings.
                         update != null && ready && !promptedThisLaunch &&
-                            update.requiredFor(BuildConfig.VERSION_CODE.toLong()) -> prompt(update)
+                            (update.requiredFor(BuildConfig.VERSION_CODE.toLong()) ||
+                                preferences.getLong("offered_version", 0) < update.versionCode) -> prompt(update)
                         update != null && !ready && now >= retryAfter -> download()
                         !ready && (!checkedThisLaunch || now < last || now - last >= 6 * 60 * 60 * 1000L) -> check()
                     }
@@ -287,6 +289,7 @@ class AppUpdater(
                 actionView = null
             }
             if (from?.isAttachedToWindow == true) from.requestFocus()
+            closePrompt()
         }
         next.show()
         next.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -341,12 +344,26 @@ class AppUpdater(
 
     private fun prompt(update: AppUpdate) {
         promptedThisLaunch = true
+        val required = update.requiredFor(BuildConfig.VERSION_CODE.toLong())
+        if (!required) preferences.edit().putLong("offered_version", update.versionCode).apply()
         updateStatus(
-            "当前版本已停止支持，请安装 ${update.versionName}",
+            if (required) "当前版本已停止支持，请安装 ${update.versionName}"
+            else "新版 ${update.versionName} 已下载，可以安装",
             (update.notes.takeIf { it.isNotBlank() }?.plus("\n\n") ?: "") + "确认后由系统覆盖安装，保留本机记录。",
-            summary = "需更新 ${update.versionName}",
+            summary = if (required) "需更新 ${update.versionName}" else "新版 ${update.versionName} 待安装",
         )
+        onPrompt?.invoke(true)
+        promptOpen = true
         show(activity.currentFocus)
+        if (dialog == null) closePrompt()
+    }
+
+    private var promptOpen = false
+
+    private fun closePrompt() {
+        if (!promptOpen) return
+        promptOpen = false
+        onPrompt?.invoke(false)
     }
 
     private fun check() {

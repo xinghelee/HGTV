@@ -705,10 +705,11 @@ class MainActivity : Activity() {
                 foreground &&
                     library.isLoaded &&
                     screen == "catalog" &&
-                    homeFeed == null &&
                     !tvTools.showing &&
                     !cloudAccount.showing
             }
+        // The home feed previews video; hold it while an update prompt has focus.
+        updater.onPrompt = { open -> if (open) homeFeed?.pause() else if (foreground) homeFeed?.resume() }
         connectivity = NetworkCompat.manager(this)
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= 24)
