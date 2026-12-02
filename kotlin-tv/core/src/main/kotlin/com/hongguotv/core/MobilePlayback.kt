@@ -23,7 +23,7 @@ internal fun interface MobilePlaybackSigner {
 
 internal object MobilePlayback {
     private const val PRIMARY_MODEL_HOST = "api5-normal-sinfonlinea.fqnovel.com"
-    private val v5Signer = Signer(mobileV5 = true)
+    private val v5Signer = Signer(mobileV5 = true, cleanMedusaFlags = true)
     val signer = object : MobilePlaybackSigner {
         override val currentAppProtocol = true
         override fun sign(url: String, body: ByteArray, device: Map<String, String>): MobileSignedRequest {
@@ -154,7 +154,7 @@ internal object MobilePlayback {
     }
 
     /** App-provided VOD codec negotiation; no website or account headers. */
-    private fun compatibleLadder(model: JSONObject, transport: OkHttpClient): StreamLadder {
+    internal fun compatibleLadder(model: JSONObject, transport: OkHttpClient): StreamLadder {
         val endpoint = PlaybackModels.fallback(model)
             ?: throw PlaybackSourceException(PlaybackSourceException.Reason.NO_PLAYABLE_SOURCE)
         for (codec in listOf("1", "3")) {

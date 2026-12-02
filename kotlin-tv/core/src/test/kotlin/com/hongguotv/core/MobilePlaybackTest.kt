@@ -318,6 +318,25 @@ class MobilePlaybackTest {
         assertEquals(listOf("POST", "POST"), requests.map { it.method })
     }
 
+    @Test fun singleEpisodeV5ModelIsTriedFirstAndSkipsTheEmptyRoutes() {
+        val requests = mutableListOf<Request>()
+        val singles = mutableListOf<Request>()
+        val entries = JSONObject(model(stringModel = true)).getJSONObject("data").getJSONObject("123")
+        val single = JSONObject().put("code", 0).put("data", entries).toString()
+        val repository = repositoryWithModels("", "", requests, single = single, singleRequests = singles)
+
+        val rendition = repository.streamLadderWithCompatibility("123").renditions.single()
+        assertEquals("https://example.org/video", rendition.url)
+        assertTrue(requests.isEmpty())
+        val request = singles.single()
+        assertEquals("POST", request.method)
+        assertEquals("7.4.3.32", request.url.queryParameter("version_name"))
+        for (header in listOf("X-Argus", "X-Ladon", "X-Gorgon", "X-Medusa", "X-Helios", "X-Ss-Stub")) {
+            assertTrue(header, !request.header(header).isNullOrEmpty())
+        }
+        assertTrue(request.header("X-Gorgon")!!.startsWith("8404") && request.header("X-Gorgon")!!.substring(8, 12) == "0000")
+    }
+
     private fun repositoryWithModels(
         mobile: String,
         tab: String = model(),
@@ -327,9 +346,16 @@ class MobilePlaybackTest {
         clock: () -> Long = System::currentTimeMillis,
         tabFailure: IOException? = null,
         alternateMobile: String? = null,
+        single: String = "",
+        singleRequests: MutableList<Request> = mutableListOf(),
     ): ContentRepository {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
+            if (request.url.encodedPath == "/novel/player/video_model/v1/") {
+                singleRequests += request
+                return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(single.toResponseBody()).build()
+            }
             requests += request
             if (request.method == "GET" && tabFailure != null) throw tabFailure
             val body = when {

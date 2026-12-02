@@ -1009,6 +1009,16 @@ constructor(
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(if (speculative) 2 else 8)) {
             val profile = if (speculative) playbackSession.existing()
                 ?: throw IOException("播放设备尚未就绪") else playbackSession.profile(http)
+            // 2026-12-02: every multi_video_model / video_tab form returns 200 + 0 bytes; the
+            // single-episode v5 protocol (Argus/Ladon + zero-flag Medusa) still serves models.
+            try {
+                SingleV5Playback.ladder(id, profile.values, http, clock())
+            } catch (cancelled: java.io.InterruptedIOException) {
+                throw cancelled
+            } catch (_: IOException) {
+                null
+            }?.let { return@withDeadline it.also { profile.recordPlayablePrimaryModel() } }
+            RequestScope.ensureActive()
             try {
                 MobilePlayback.ladder(id, profile.values, http, MobilePlayback.signer, clock())
                     .also { profile.recordPlayablePrimaryModel() }

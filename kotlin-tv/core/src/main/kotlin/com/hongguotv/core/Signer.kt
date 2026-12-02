@@ -17,6 +17,9 @@ internal class Signer(
         .withoutPadding()
         .encodeToString(ByteArray(18).also(java.security.SecureRandom()::nextBytes)),
     private val mobileV5: Boolean = false,
+    // 2026-12-02: the 0x4480 medusa flag word now marks requests as flagged; the current
+    // player endpoints only serve models to zero flags (qq294716498/HongguoTV-Phone-TV-NoAds fac3eed).
+    private val cleanMedusaFlags: Boolean = false,
 ) {
     private val processStarted: Long = clock()
     // medusa 明文里的 f5/f16 设备令牌：24 字符 base64url nonce 前置 'A' 补足 25 位。
@@ -377,7 +380,7 @@ internal class Signer(
     private fun medusaV5(url: String, body: ByteArray?, ts: Int, who: Map<String, String>): String {
         val query = sm3(url.substringAfter('?').toByteArray(Charsets.UTF_8))
         val f13 = hashF13(query, body?.let { digest("MD5", it) } ?: ByteArray(16), ts)
-        val flags = hex("4480000000000000")
+        val flags = if (cleanMedusaFlags) ByteArray(8) else hex("4480000000000000")
         val version = who.getValue("version_name")
         // 补齐设备信封中截至字段 38 的 36 个已观测字段。
         // 这组字段在实测中恢复了空响应；尚未逐项证明每个字段都必需。

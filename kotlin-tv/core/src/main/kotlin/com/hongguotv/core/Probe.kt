@@ -475,6 +475,26 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.contains("--single-v5")) {
+        val ids = args.filter { it.matches(Regex("[0-9]{6,30}")) }
+        val session = PlaybackDeviceSession()
+        val repo = ContentRepository(playbackSession = session)
+        try {
+            val profile = session.profile(repo.http)
+            for (id in ids) {
+                val r = SingleV5Playback.fetch(id, profile.values, repo.http)
+                val renditions = runCatching {
+                    val data = org.json.JSONObject(r.body).optJSONObject("data")
+                    data?.toString()?.let { s -> s.split("definition").size - 1 }
+                }.getOrNull()
+                println("single-v5 episode=$id; http=${r.code}; bytes=${r.body.length}; definitions=$renditions; head=${r.body.take(80).replace("\n", " ")}")
+            }
+        } finally {
+            repo.http.connectionPool.evictAll()
+            repo.http.dispatcher.executorService.shutdown()
+        }
+        return
+    }
     if (args.contains("--ladder")) {
         // 正式链路探针：streamLadder = GET video_tab 失效时回退签名 POST multi_video_model。
         // 输出仅含档位元数据，不含地址与凭据。
