@@ -39,6 +39,8 @@ class PlaybackSourceRecoveryTest {
             val request = chain.request()
             val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("fixture")
             when (request.url.encodedPath) {
+                // Single-episode v5 model: empty here so these fixtures exercise the older routes.
+                "/novel/player/video_model/v1/" -> response.code(200).body("".toResponseBody()).build()
                 "/novel/player/multi_video_model/preload/v1" -> {
                     requests += "primary"
                     val model = if (primaryEmpty) "" else

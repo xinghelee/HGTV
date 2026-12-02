@@ -48,7 +48,8 @@ class PlaybackQueueTest {
         val http =
             OkHttpClient.Builder()
                 .addInterceptor {
-                    requests.incrementAndGet()
+                    // The single-episode v5 attempt fails first; count the model routes it falls back to.
+                    if (it.request().url.encodedPath != "/novel/player/video_model/v1/") requests.incrementAndGet()
                     throw java.io.IOException("测试禁止重复获取播放信息")
                 }
                 .build()
