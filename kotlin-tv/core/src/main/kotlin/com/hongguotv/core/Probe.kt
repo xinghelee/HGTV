@@ -475,6 +475,13 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.contains("--producer")) {
+        for (id in args.filter { it.matches(Regex("[0-9]{6,30}")) }) {
+            println("producer series=$id; " + runCatching { repository.producer(id)?.let { "name=${it.name}" } ?: "none" }
+                .getOrElse { "error=${it.javaClass.simpleName}: ${it.message?.take(160)}" })
+        }
+        return
+    }
     if (args.contains("--single-v5")) {
         val ids = args.filter { it.matches(Regex("[0-9]{6,30}")) }
         val session = PlaybackDeviceSession()

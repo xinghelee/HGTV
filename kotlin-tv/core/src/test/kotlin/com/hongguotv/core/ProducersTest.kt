@@ -65,4 +65,15 @@ class ProducersTest {
         assertEquals(Producer("456", "制作方甲"), repo.producer("123"))
         assertEquals(2, requests)
     }
+
+    @Test fun emptyBatchMetadataFallsBackToSingleBookDetail() {
+        val paths = mutableListOf<String>()
+        val repo = repository { request ->
+            paths += request.url.encodedPath
+            if (request.url.encodedPath == "/reading/bookapi/multi-detail/v1/") ""
+            else """{"code":0,"data":{"book_id":"${request.url.queryParameter("book_id")}","media_id":"456","author":"制作方甲","book_name":"测试剧"}}"""
+        }
+        assertEquals(Producer("456", "制作方甲"), repo.producer("123"))
+        assertEquals(listOf("/reading/bookapi/multi-detail/v1/", "/reading/bookapi/detail/v1/"), paths)
+    }
 }

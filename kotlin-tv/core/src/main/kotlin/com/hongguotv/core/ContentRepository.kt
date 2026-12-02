@@ -732,7 +732,10 @@ constructor(
                 "https://api5-normal-sinfonlinec.fqnovel.com/reading/bookapi/multi-detail/v1/",
                 VendorConstants.device + mapOf("book_id" to batch.joinToString(","), "book_type" to "2"),
             )
-            val rows = Producers.parse(JSONObject(text(signed.url, signed))).filterKeys { it in batch }
+            // 2026-12-02: multi-detail answers 200 + 0 bytes; the single-book detail still carries author/media_id.
+            val raw = try { JSONObject(text(signed.url, signed)) } catch (_: org.json.JSONException) { null }
+            val rows = raw?.let { Producers.parse(it).filterKeys { id -> id in batch } }
+                ?.takeIf { it.isNotEmpty() } ?: singleProducerRows(batch)
             result.putAll(rows)
             synchronized(producerCredits) {
                 producerCredits.putAll(rows)
@@ -740,6 +743,27 @@ constructor(
             }
         }
         return result
+    }
+
+    private fun singleProducerRows(ids: List<String>): Map<String, ProducerCredit> {
+        val rows = JSONArray()
+        var failure: Exception? = null
+        for (id in ids) {
+            RequestScope.ensureActive()
+            val signed = signer.sign(
+                "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/detail/v1/",
+                VendorConstants.device + mapOf("book_id" to id),
+            )
+            try {
+                val data = JSONObject(text(signed.url, signed)).optJSONObject("data") ?: continue
+                rows.put(if (data.has("book_info")) data.getJSONObject("book_info") else data)
+            } catch (problem: Exception) {
+                if (problem is java.io.InterruptedIOException) throw problem
+                failure = problem
+            }
+        }
+        if (rows.length() == 0 && failure != null) throw IOException("制作方资料暂不可用", failure)
+        return Producers.parse(JSONObject().put("code", 0).put("data", rows)).filterKeys { it in ids }
     }
 
     fun producer(id: String): Producer? = producerMetadata(listOf(id))[id]?.producer
