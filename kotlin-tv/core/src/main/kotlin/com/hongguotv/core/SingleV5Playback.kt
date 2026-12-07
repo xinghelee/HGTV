@@ -82,6 +82,37 @@ internal object SingleV5Playback {
         }
     }
 
+    /** Signed GET on the same 7.4.3.32 identity and Gorgon/Argus/Ladon stack as [fetch]. */
+    fun get(path: String, params: Map<String, String>, device: Map<String, String>, http: OkHttpClient, host: String = HOST, now: Long = System.currentTimeMillis()): Result {
+        val values = query(device) + params + ("_rticket" to now.toString())
+        val url = "https://$host$path".toHttpUrl().newBuilder().apply { values.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+        val signed = MobilePlayback.signer.sign(url.toString(), ByteArray(0), device)
+        val signedUrl = signed.url.toHttpUrl()
+        val rawQuery = signedUrl.encodedQuery.orEmpty()
+        val ts = now / 1000
+        val nonce = ByteArray(11).also(random::nextBytes)
+        val request = Request.Builder().url(signedUrl)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .apply { signed.headers.forEach { (k, v) -> header(k, v) } }
+            .header("X-Ss-Req-Ticket", signedUrl.queryParameter("_rticket") ?: now.toString())
+            .header("X-Xs-From-Web", "0")
+            .header("X-Gorgon", gorgon(rawQuery, ByteArray(0), ts.toInt(), random.nextInt(65536)))
+            .header("X-Argus", argus(rawQuery, ByteArray(0), ts, device.getValue("device_id"),
+                signedUrl.queryParameter("iid").orEmpty(), "7.4.3.32", random.nextInt().toLong() and 0xffffffffL))
+            .header("X-Ladon", ladon(ts, nonce.copyOfRange(2, 6)))
+            .get()
+            .build()
+        val transport = http.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).build()
+        RequestScope.ensureActive()
+        return RequestScope.execute(transport.newCall(request)) { response ->
+            val source = response.body?.source() ?: return@execute Result(response.code, "")
+            source.request(4 * 1024 * 1024L + 1)
+            if (source.buffer.size > 4 * 1024 * 1024L) throw java.io.IOException("响应过大")
+            Result(response.code, source.readUtf8())
+        }
+    }
+
     /** Fetches and decodes the single-episode model; null when the server gives nothing usable. */
     fun ladder(id: String, device: Map<String, String>, http: OkHttpClient, now: Long): StreamLadder? {
         val result = fetch(id, device, http, now = now)

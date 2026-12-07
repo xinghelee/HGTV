@@ -1,6 +1,7 @@
 package com.hongguotv.core
 
 import java.io.IOException
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -30,15 +31,20 @@ class EpisodeDirectoryTest {
                 JSONObject().put("item_id", it)
             }))).toString()
 
-    private fun repository(requests: MutableList<Request>, reply: (Request) -> String): ContentRepository {
+    private fun repository(
+        requests: MutableList<Request>,
+        registered: DeviceRegister.Registered? = null,
+        reply: (Request) -> String,
+    ): ContentRepository {
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(reply(request).toResponseBody()).build()
         }.build()
+        // Only Hongguo-only series (video_detail fallback) may use the playback identity.
         return ContentRepository(http, playbackSession = PlaybackDeviceSession {
-            error("Browsing the episode directory must not register a playback device")
+            registered ?: error("Browsing the episode directory must not register a playback device")
         })
     }
 
@@ -135,7 +141,7 @@ class EpisodeDirectoryTest {
 
     @Test fun refusesToPresentOnlyThreeEpisodesWhenBothDirectoryHostsFail() {
         val requests = mutableListOf<Request>()
-        val repo = repository(requests) {
+        val repo = repository(requests, DeviceRegister.Registered("333", "444")) {
             if (it.url.encodedPath == "/detail") web(ids.take(3)) else directory(ids.take(3))
         }
         try {
@@ -144,7 +150,9 @@ class EpisodeDirectoryTest {
         } catch (error: IOException) {
             assertEquals("完整分集暂不可用，请稍后重试", error.message)
         }
-        assertEquals(5, requests.size)
+        assertEquals(listOf("/detail") + List(2) { "/reading/bookapi/directory/all_items/v/" } +
+            List(2) { "/novel/player/video_detail/v1/" },
+            requests.map { it.url.encodedPath }.filter { it != DeviceRegister.url().toHttpUrl().encodedPath })
     }
 
     private fun videoDetail(values: List<String> = ids): String =
@@ -155,7 +163,7 @@ class EpisodeDirectoryTest {
 
     @Test fun seriesMissingFromAppDirectoryUseVideoDetail() {
         val requests = mutableListOf<Request>()
-        val detail = repository(requests) {
+        val detail = repository(requests, DeviceRegister.Registered("333", "444")) {
             when (it.url.encodedPath) {
                 "/detail" -> web()
                 "/novel/player/video_detail/v1/" -> videoDetail()
@@ -164,9 +172,13 @@ class EpisodeDirectoryTest {
         }.detail(seriesId)
         assertEquals(ids, detail.episodes)
         val request = requests.last()
-        assertEquals(4, requests.size)
+        assertEquals("/novel/player/video_detail/v1/", request.url.encodedPath)
         assertEquals(seriesId, request.url.queryParameter("series_id"))
+        assertEquals("333", request.url.queryParameter("device_id"))
+        assertEquals("GET", request.method)
         assertNotNull(request.header("x-medusa"))
+        assertNotNull(request.header("X-Argus"))
+        assertNotNull(request.header("X-Ladon"))
     }
 
     @Test fun videoDetailRejectsPartialOrReorderedLists() {

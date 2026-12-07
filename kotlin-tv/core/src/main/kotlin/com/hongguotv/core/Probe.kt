@@ -482,6 +482,30 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.contains("--video-detail-raw")) {
+        val id = args.first { it.matches(Regex("[0-9]{6,30}")) }
+        val session = PlaybackDeviceSession()
+        val repo = ContentRepository(playbackSession = session)
+        try {
+            val old = Signer().sign("https://${SingleV5Playback.HOST}/novel/player/video_detail/v1/",
+                VendorConstants.device + mapOf("series_id" to id))
+            val oldReq = okhttp3.Request.Builder().url(old.url).apply { old.headers.forEach { (k, v) -> header(k, v) } }.build()
+            repo.http.newCall(oldReq).execute().use { r ->
+                val b = r.body?.string().orEmpty()
+                println("old-signer http=${r.code} bytes=${b.length} head=${b.take(200)}")
+            }
+            val static = VendorConstants.device + ("cdid" to java.util.UUID.randomUUID().toString())
+            val s = SingleV5Playback.get("/novel/player/video_detail/v1/", mapOf("series_id" to id), static, repo.http)
+            println("v5-get-static http=${s.code} bytes=${s.body.length} head=${s.body.take(120)}")
+            val profile = session.profile(repo.http)
+            val r = SingleV5Playback.get("/novel/player/video_detail/v1/", mapOf("series_id" to id), profile.values, repo.http)
+            println("v5-get http=${r.code} bytes=${r.body.length} head=${r.body.take(300)}")
+        } finally {
+            repo.http.connectionPool.evictAll()
+            repo.http.dispatcher.executorService.shutdown()
+        }
+        return
+    }
     if (args.contains("--single-v5")) {
         val ids = args.filter { it.matches(Regex("[0-9]{6,30}")) }
         val session = PlaybackDeviceSession()
