@@ -22,6 +22,18 @@ class ViewingPreferencesTest {
         assertTrue(ViewingPreferences.decode(mapOf("seasonAutoplay" to true)).seasonAutoplay)
         assertFalse(ViewingPreferences.decode(mapOf("seasonAutoplay" to "true")).seasonAutoplay)
     }
+
+    @Test fun portraitPlaybackIsOptInAndRequiresABooleanChoice() {
+        assertFalse(ViewingPreferences.decode(emptyMap<String, Any>()).portraitPlayback)
+        assertTrue(ViewingPreferences.decode(mapOf("portraitPlayback" to true)).portraitPlayback)
+        assertFalse(ViewingPreferences.decode(mapOf("portraitPlayback" to "true")).portraitPlayback)
+    }
+
+    @Test fun networkSpeedIsOptInAndRequiresABooleanChoice() {
+        assertFalse(ViewingPreferences.decode(emptyMap<String, Any>()).showNetworkSpeed)
+        assertTrue(ViewingPreferences.decode(mapOf("showNetworkSpeed" to true)).showNetworkSpeed)
+        assertFalse(ViewingPreferences.decode(mapOf("showNetworkSpeed" to "true")).showNetworkSpeed)
+    }
     @Test fun oldInstallKeepsHomeAndAutoplay() {
         val p = ViewingPreferences.decode(emptyMap<String, Any>())
         assertEquals(0, p.initialTab())
@@ -44,4 +56,10 @@ class ViewingPreferencesTest {
         assertEquals(1, p.clockMode)
         assertTrue(p.homeAutoplay)
     }
+    @Test fun automaticQualityDefaultsOnButPreservesAnExplicitOffChoice() {
+        assertTrue(ViewingPreferences.decode(emptyMap<String, Any>()).autoQualityDowngrade)
+        assertTrue(ViewingPreferences.decode(mapOf("autoQualityDowngrade" to "false")).autoQualityDowngrade)
+        assertFalse(ViewingPreferences.decode(mapOf("autoQualityDowngrade" to false)).autoQualityDowngrade)
+    }
+
 }

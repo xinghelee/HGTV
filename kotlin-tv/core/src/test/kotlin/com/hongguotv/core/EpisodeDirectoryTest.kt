@@ -223,6 +223,77 @@ class EpisodeDirectoryTest {
         }
     }
 
+    @Test fun explicitRejectionDoesNotExposeTheUpstreamMessage() {
+        for (codeField in listOf("code", "Code")) {
+            val body = JSONObject().put(codeField, 101104)
+                .put("message", "untrusted account data https://example.test/private").toString()
+            try {
+                EpisodeDirectory.parse(body, 5)
+                fail("Expected an unavailable directory")
+            } catch (error: EpisodeDirectoryUnavailableException) {
+                assertTrue(error.message.orEmpty().contains("101104"))
+                assertFalse(error.message.orEmpty().contains("untrusted"))
+                assertFalse(error.message.orEmpty().contains("https://"))
+            }
+        }
+    }
+
+    @Test fun alternateDirectoryCanRecoverAnExplicitTitleRejection() {
+        val requests = mutableListOf<Request>()
+        val detail = repository(requests) {
+            when {
+                it.url.encodedPath == "/detail" -> web()
+                it.url.host == "api5-normal-sinfonlinea.fqnovel.com" -> directory(code = 101104)
+                else -> directory()
+            }
+        }.detail(seriesId)
+        assertEquals(ids, detail.episodes)
+        assertEquals(3, requests.size)
+    }
+
+    @Test fun bothNodesRejectingTheTitleSurfaceAnUnavailableDirectory() {
+        val requests = mutableListOf<Request>()
+        // video_detail (personal build) is tried on both nodes before giving up; it lists nothing here.
+        val repo = repository(requests, DeviceRegister.Registered("333", "444")) {
+            if (it.url.encodedPath == "/detail") web() else directory(code = 101104)
+        }
+        try {
+            repo.detail(seriesId)
+            fail("Expected an unavailable directory")
+        } catch (error: EpisodeDirectoryUnavailableException) {
+            assertTrue(error.message.orEmpty().contains("101104"))
+            assertFalse(error.message.orEmpty().contains("稍后重试"))
+        }
+        assertEquals(listOf("/detail") + List(2) { "/reading/bookapi/directory/all_items/v/" } +
+            List(2) { "/novel/player/video_detail/v1/" },
+            requests.map { it.url.encodedPath }.filter { it != DeviceRegister.url().toHttpUrl().encodedPath })
+    }
+
+    @Test fun aTimeoutAlongsideARejectionRemainsRetryableInEitherOrder() {
+        for (rejectPrimary in listOf(true, false)) {
+            val requests = mutableListOf<Request>()
+            val repo = repository(requests, DeviceRegister.Registered("333", "444")) {
+                when {
+                    it.url.encodedPath == "/detail" -> web()
+                    it.url.encodedPath == DeviceRegister.url().toHttpUrl().encodedPath -> error("registration is stubbed")
+                    (it.url.host == "api5-normal-sinfonlinea.fqnovel.com") == rejectPrimary ->
+                        directory(code = 101104)
+                    else -> throw java.net.SocketTimeoutException("fixture timeout")
+                }
+            }
+            try {
+                repo.detail(seriesId)
+                fail("Expected a retryable failure")
+            } catch (error: IOException) {
+                assertFalse(error is EpisodeDirectoryUnavailableException)
+                assertEquals("完整分集暂不可用，请稍后重试", error.message)
+                // Two directory nodes plus two video_detail nodes.
+                assertEquals(3, error.suppressed.size)
+            }
+            assertEquals(5, requests.size)
+        }
+    }
+
     @Test fun cancellationStopsBeforeTryingAnotherDirectoryHost() {
         val scope = RequestScope()
         val requests = mutableListOf<Request>()

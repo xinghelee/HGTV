@@ -64,22 +64,7 @@ class TvTools(private val activity: Activity) {
             }
         }
         next.show()
-        // Framework dialog labels otherwise retain the fixed dark XML theme.
-        next.findViewById<TextView>(android.R.id.message)?.setTextColor(TvStyle.text)
-        val titleId = activity.resources.getIdentifier("alertTitle", "id", "android")
-        if (titleId != 0) next.findViewById<TextView>(titleId)?.setTextColor(TvStyle.text)
-        listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
-            .forEach { which ->
-                next.getButton(which)?.apply {
-                    setTextColor(TvStyle.text)
-                    backgroundTintList = android.content.res.ColorStateList(
-                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                        intArrayOf(TvStyle.raised, TvStyle.surface),
-                    )
-                }
-            }
-        next.window?.setBackgroundDrawable(TvVisual.panel(activity, modal = true))
-        next.window?.setDimAmount(.6f)
+        TvVisual.styleAlertDialog(next)
     }
 
     internal fun dispatchPhoneKey(event: android.view.KeyEvent): Boolean {
@@ -121,6 +106,40 @@ class TvTools(private val activity: Activity) {
         next.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
     }
 
+    fun chooseForDeletion(title: String, labels: List<String>, anchor: View?, onChoice: (List<Int>) -> Unit) {
+        if (labels.isEmpty()) return
+        val checked = BooleanArray(labels.size)
+        lateinit var next: AlertDialog
+        fun updateButtons() {
+            next.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = checked.any { it }
+            next.getButton(AlertDialog.BUTTON_NEUTRAL).text = if (checked.all { it }) "取消全选" else "全选"
+        }
+        next = AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setMultiChoiceItems(labels.toTypedArray(), checked) { _, index, value ->
+                checked[index] = value
+                updateButtons()
+            }
+            .setNegativeButton("取消", null)
+            .setNeutralButton("全选", null)
+            .setPositiveButton("删除所选", null)
+            .create()
+        open(next, anchor)
+        next.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val selectAll = !checked.all { it }
+            checked.fill(selectAll)
+            for (index in checked.indices) next.listView.setItemChecked(index, selectAll)
+            updateButtons()
+        }
+        next.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val selection = checked.indices.filter { checked[it] }
+            next.dismiss()
+            onChoice(selection)
+        }
+        updateButtons()
+        next.listView.requestFocus()
+    }
+
     fun choose(
         title: String,
         labels: List<String>,
@@ -160,7 +179,7 @@ class TvTools(private val activity: Activity) {
                 tag = "choice-${choices.size}"
                 gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true
-                isFocusableInTouchMode = true
+                isFocusableInTouchMode = false
                 isClickable = true
                 minimumHeight = dp(48)
                 setPadding(dp(14), dp(10), dp(14), dp(10))

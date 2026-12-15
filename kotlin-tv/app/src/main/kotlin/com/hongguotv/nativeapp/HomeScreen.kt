@@ -329,7 +329,7 @@ class HomeScreen(
                             id = View.generateViewId()
                             tag = key
                             isFocusable = true
-                            isFocusableInTouchMode = true
+                            isFocusableInTouchMode = false
                             clipChildren = false
                         }
                     val posterHeight = (width / TvStyle.POSTER_ASPECT).roundToInt()
@@ -460,7 +460,7 @@ class HomeScreen(
                     id = View.generateViewId()
                     tag = "home:more"
                     isFocusable = true
-                    isFocusableInTouchMode = true
+                    isFocusableInTouchMode = false
                     setPadding(dp(28), dp(12), dp(28), dp(12))
                     background = TvStyle.shape(context, 0x1FFFFFFF, radius = 999)
                     setOnFocusChangeListener { _, f ->

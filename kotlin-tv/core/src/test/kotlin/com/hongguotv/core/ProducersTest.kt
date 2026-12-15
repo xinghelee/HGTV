@@ -76,4 +76,13 @@ class ProducersTest {
         assertEquals(Producer("456", "制作方甲"), repo.producer("123"))
         assertEquals(listOf("/reading/bookapi/multi-detail/v1/", "/reading/bookapi/detail/v1/"), paths)
     }
+
+    @Test fun emptyProducerResponseCanBeRetried() {
+        var requests = 0
+        // Both the batch and the single-book fallback answer empty the first time.
+        val repo = repository { if (++requests <= 2) "" else metadata() }
+        assertThrows(EmptyProducerResponseException::class.java) { repo.producer("123") }
+        assertEquals(Producer("456", "制作方甲"), repo.producer("123"))
+        assertEquals(3, requests)
+    }
 }

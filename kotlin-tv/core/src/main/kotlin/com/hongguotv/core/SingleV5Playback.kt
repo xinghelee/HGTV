@@ -114,7 +114,8 @@ internal object SingleV5Playback {
     }
 
     /** Fetches and decodes the single-episode model; null when the server gives nothing usable. */
-    fun ladder(id: String, device: Map<String, String>, http: OkHttpClient, now: Long): StreamLadder? {
+    fun ladder(id: String, device: Map<String, String>, http: OkHttpClient, now: Long,
+               acceptable: (Rendition) -> Boolean = { true }): StreamLadder? {
         val result = fetch(id, device, http, now = now)
         if (result.code != 200 || result.body.isBlank()) return null
         val root = runCatching { JSONObject(result.body) }.getOrNull() ?: return null
@@ -129,8 +130,9 @@ internal object SingleV5Playback {
         } ?: return null
         val rows = PlaybackModels.renditions(model)
         val transport = http.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
-        if (rows.isNotEmpty()) return StreamLadder(rows)
-        return runCatching { MobilePlayback.compatibleLadder(model, transport) }.getOrNull()
+        // Rows the TV cannot decode (e.g. bytevc2 only) trigger the App's codec negotiation.
+        return runCatching { MobilePlayback.compatibleLadder(model, transport, rows, acceptable) }.getOrNull()
+            ?: rows.takeIf { it.isNotEmpty() }?.let(::StreamLadder)
     }
 
     private fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b)

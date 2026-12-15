@@ -68,7 +68,7 @@ fun main(args: Array<String>) {
                 for ((index, id) in detail.episodes.take(2).withIndex()) {
                     try {
                         val ladder = repository.streamLadderWithCompatibility(id)
-                        val rendition = ladder.playbackOrder(720) { it.codec.lowercase() in listOf("h264", "h265", "avc", "hevc") }.first()
+                        val rendition = ladder.playbackOrder(720) { it.codec.lowercase() in listOf("h264", "h265", "avc", "hevc", "bytevc1") }.first()
                         RemoteVideo(repository.http, rendition.toStreamInfo()).use { remote ->
                             remote.prepare()
                             val file = java.io.File("/tmp/hongguo-tv-$seriesIndex-$index.mp4")
@@ -792,6 +792,27 @@ fun main(args: Array<String>) {
         } finally {
             repository.http.connectionPool.evictAll()
             repository.http.dispatcher.executorService.shutdown()
+        }
+        return
+    }
+    if (args.contains("--compare-routes")) {
+        // Per episode: our single-episode v5 stack vs upstream's current-app model, same identity.
+        val ids = args.filter { it.matches(Regex("[0-9]{6,30}")) }
+        val session = PlaybackDeviceSession()
+        val repo = ContentRepository(playbackSession = session)
+        try {
+            val profile = session.profile(repo.http)
+            for (id in ids) {
+                val v5 = runCatching { SingleV5Playback.ladder(id, profile.values, repo.http, System.currentTimeMillis()) }
+                println("v5       $id -> ${v5.getOrNull()?.renditions?.joinToString { "${it.quality}${it.codec}" } ?: v5.exceptionOrNull()}")
+                for (host in listOf(null) + PlayRetryPlan.hosts) {
+                    val up = runCatching { MobilePlayback.ladder(id, profile.values, repo.http, MobilePlayback.signer, System.currentTimeMillis(), host = host) }
+                    println("upstream $id host=${host ?: "primary"} -> ${up.getOrNull()?.renditions?.joinToString { "${it.quality}${it.codec}" } ?: up.exceptionOrNull()}")
+                }
+            }
+        } finally {
+            repo.http.connectionPool.evictAll()
+            repo.http.dispatcher.executorService.shutdown()
         }
         return
     }

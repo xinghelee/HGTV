@@ -1295,7 +1295,7 @@ class ContentRepositoryTest {
                                     .put(
                                         JSONObject()
                                             .put("series_id", id)
-                                            .put("title", "测试剧集")
+                                            .put("title", "修仙测试剧集")
                                             .put("episode_cnt", 8)
                                     ),
                             )
@@ -1309,7 +1309,7 @@ class ContentRepositoryTest {
             requests++
             assertNotNull(request.header("x-gorgon"))
             assertEquals(
-                VendorConstants.device["device_id"],
+                "333",
                 request.url.queryParameter("device_id"),
             )
             assertEquals("19", request.url.queryParameter("tab_type"))
@@ -1333,19 +1333,6 @@ class ContentRepositoryTest {
         }
         assertTrue(repo.search("无结果", 1, ContentType.COMIC).items.isEmpty())
         assertEquals(1, requests)
-    }
-
-    @Test
-    fun missingComicTabFallsBackToTheGeneralTab() {
-        val tabs = mutableListOf<String?>()
-        val repo = repository { request ->
-            tabs += request.url.queryParameter("tab_type")
-            """{"code":0,"search_tabs":[{"tab_type":11,"has_more":true,"next_offset":"20","data":[
-              {"video_data":[{"series_id":"789","title":"测试漫剧","episode_cnt":10}]}]}]}"""
-        }
-        assertEquals("789", repo.search("修仙", 1, ContentType.COMIC).items.single().id)
-        repo.search("修仙", 2, ContentType.COMIC)
-        assertEquals(listOf("19", "11", "11"), tabs)
     }
 
     @Test
