@@ -199,7 +199,8 @@ class DramaDiscoveryTest {
                     }
                     .build()
             assertThrows(IOException::class.java) { ContentRepository(http).searchAll("测试", 2) }
-            assertEquals(if (code == 502) 2 else 1, calls)
+            // 403 now also tries the App search once (the website refuses non-browser clients).
+            assertEquals(if (code == 200) 1 else 2, calls)
         }
     }
 

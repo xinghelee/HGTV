@@ -154,6 +154,8 @@ class StreamLadder(val renditions: List<Rendition>) {
     }
 }
 
+class WebsiteChallengeException : IOException("官网要求人机校验，请稍后重试")
+
 class ContentHttpException(val statusCode: Int) : IOException("内容请求失败（HTTP $statusCode）")
 
 private class PlaybackModelRejectedException(val code: Int) : IOException("播放接口暂不可用（错误码 $code）")
@@ -243,9 +245,25 @@ constructor(
     ): String {
         val request = signedRequest(url, signed)
         var retries = 0
+        var challenges = 0
+        val website = signed == null && request.build().url.host == "hongguoduanju.com"
         while (true) {
             try {
-                return fetchOnce(request, client, refreshTicket = retryEmptyPlayback)
+                val body = fetchOnce(request,
+                    if (challenges > 0) client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build() else client,
+                    refreshTicket = retryEmptyPlayback)
+                // 2026-12-15: the website randomly answers about half of all page loads with the
+                // byted_acrawler JS challenge; a fresh cookie-less load usually gets the real page.
+                if (website && body.contains("byted_acrawler")) {
+                    if (++challenges >= 4) throw WebsiteChallengeException()
+                    RequestScope.ensureActive()
+                    try { Thread.sleep(250L * challenges) } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw java.io.InterruptedIOException("请求已取消")
+                    }
+                    continue
+                }
+                return body
             } catch (e: IOException) {
                 val temporary = PlayRetryPlan.temporary(e)
                 val delay =
@@ -280,8 +298,12 @@ constructor(
         if (signed == null && request.build().url.host == "hongguoduanju.com") {
             request.header("Referer", "$site/")
             // Search rejects the abbreviated browser UA; retain the complete client UA there.
-            if (request.build().url.encodedPath != "/api/search/result")
+            if (request.build().url.encodedPath != "/api/search/result") {
                 request.header("User-Agent", "Mozilla/5.0")
+                // 2026-12-15: pages without a browser Accept (OkHttp sends none, plus gzip) get the
+                // byted_acrawler JS challenge instead of _ROUTER_DATA.
+                request.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            }
         }
         signed?.headers?.forEach { (k, v) -> request.header(k, v) }
         signed?.body?.let {
@@ -596,11 +618,28 @@ constructor(
     /** The public website now loads cross-category results through its JSON endpoint. */
     fun searchAll(keyword: String, page: Int = 1, type: ContentType? = null): CatalogPage {
         require(keyword.isNotBlank() && keyword.length <= 80 && page in 1..100)
+        val appType = type ?: ContentType.SHORT
+        // Keep paging on the App search once a query has moved there.
+        if (page > 1 && synchronized(searchCursors) { searchCursors.containsKey(Triple(appType, keyword, page - 1)) })
+            return appSearch(keyword, page, appType)
+        // 2026-12-15: the website search answers HTTP 444 (or 403) to every non-browser client;
+        // the App search tab (综合, which also lists comic dramas) still works.
         val raw =
-            text(
-                "$site/api/search/result?query=${Signer.encode(keyword)}&page=$page",
-                retryTransient = true,
-            )
+            try {
+                text(
+                    "$site/api/search/result?query=${Signer.encode(keyword)}&page=$page",
+                    retryTransient = true,
+                )
+            } catch (problem: IOException) {
+                RequestScope.ensureActive()
+                if (problem is java.io.InterruptedIOException ||
+                    !(problem is WebsiteChallengeException ||
+                        problem is ContentHttpException && problem.statusCode in setOf(403, 444))) throw problem
+                return try { appSearch(keyword, page, appType) } catch (fallback: Exception) {
+                    if (fallback is SearchSessionExpiredException) throw fallback
+                    throw problem.apply { addSuppressed(fallback) }
+                }
+            }
         val section =
             try {
                 JSONObject(raw)
@@ -656,8 +695,12 @@ constructor(
                 }
                 searchCursors[Triple(type, keyword, page - 1)]
             }
-        if (type == ContentType.COMIC && page > 1 && cursor == null)
+        if (type == ContentType.COMIC && page > 1 && cursor == null) {
+            // Page 1 fell back to the 综合 tab (no 漫剧 tab); keep paging there.
+            if (synchronized(searchCursors) { searchCursors.containsKey(Triple(ContentType.SHORT, keyword, page - 1)) })
+                return appSearch(keyword, page, ContentType.SHORT)
             throw SearchSessionExpiredException()
+        }
         cursor?.let {
             if (it.searchId.isNotBlank()) values["search_id"] = it.searchId
             if (it.passback.isNotBlank()) values["passback"] = it.passback
@@ -670,7 +713,17 @@ constructor(
                 "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v",
                 values,
             )
-        val data = JSONObject(text(signed.url, signed))
+        // 2026-12-15: search/tab answers 200 + 0 bytes to the browsing signature (and the website
+        // search answers 444); the single-episode v5 stack on the playback identity still works.
+        val raw = text(signed.url, signed)
+        val data = (if (raw.isBlank()) null else try { JSONObject(raw) } catch (_: org.json.JSONException) { null })
+            ?: run {
+                val params = values.filterKeys { it !in VendorConstants.device || it == "offset" }
+                val result = SingleV5Playback.get("/reading/bookapi/search/tab/v", params,
+                    playbackSession.profile(http).values, http, now = clock())
+                if (result.code != 200) throw IOException("搜索接口暂不可用")
+                try { JSONObject(result.body) } catch (_: org.json.JSONException) { throw IOException("搜索接口暂不可用") }
+            }
         if (data.optInt("code", -1) != 0) throw IOException("搜索接口暂不可用")
         val tabs =
             data.optJSONArray("search_tabs")
@@ -678,7 +731,10 @@ constructor(
                 ?: throw IOException("搜索格式异常")
         val tab =
             tabs.objects().firstOrNull { it.optInt("tab_type") == type.searchTab }
-                ?: throw IOException("${type.label}搜索暂不可用")
+                ?: if (type == ContentType.COMIC && cursor == null)
+                    // 2026-12-15: some sessions no longer get the 漫剧 tab; 综合 still lists comic dramas.
+                    return appSearch(keyword, page, ContentType.SHORT)
+                else throw IOException("${type.label}搜索暂不可用")
         val list = mutableListOf<Series>()
         for (cell in (tab.optJSONArray("data") ?: JSONArray()).objects()) {
             val cells = mutableListOf(cell)
@@ -866,9 +922,18 @@ constructor(
     private fun fetchDetail(id: String): Detail {
         require(id.matches(Regex("[0-9]{1,30}")))
         val o =
-            router("$site/detail?series_id=$id")
-                .optJSONObject("detail_page")
-                ?.optJSONObject("seriesDetail") ?: throw IOException("剧集详情暂不可用")
+            try {
+                router("$site/detail?series_id=$id")
+                    .optJSONObject("detail_page")
+                    ?.optJSONObject("seriesDetail") ?: throw IOException("剧集详情暂不可用")
+            } catch (problem: IOException) {
+                RequestScope.ensureActive()
+                if (problem is java.io.InterruptedIOException) throw problem
+                return try { appDetail(id) } catch (fallback: IOException) {
+                    RequestScope.ensureActive()
+                    throw problem.apply { addSuppressed(fallback) }
+                }
+            }
         // Since 2026-11-27 the website can expose only three obfuscated preview IDs.
         // Keep its metadata, but obtain the complete ordered directory from the App API.
         val episodes = EpisodeDirectory.fromWeb(o)
@@ -876,6 +941,29 @@ constructor(
         RequestScope.ensureActive()
         return Detail(card(o).copy(id = id), episodes)
     }
+
+    /** Series metadata and every episode from the App's video_detail, for when the website refuses. */
+    private fun appDetail(id: String): Detail =
+        RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(15)) {
+            val transport = http.newBuilder().connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
+            val result = SingleV5Playback.get("/novel/player/video_detail/v1/",
+                mapOf("series_id" to id), playbackSession.profile(transport).values, transport, now = clock())
+            if (result.code != 200) throw IOException("剧集详情暂不可用")
+            val video = try { JSONObject(result.body).optJSONObject("data")?.optJSONObject("video_data") }
+                catch (_: org.json.JSONException) { null } ?: throw IOException("剧集详情暂不可用")
+            val episodes = EpisodeDirectory.parseVideoDetail(result.body, 0)
+            val categories = runCatching { JSONArray(video.str("category_schema")) }.getOrNull()
+            val series = card(video).let { base ->
+                if (base.tags.isNotEmpty() || categories == null) base
+                else base.copy(tags = (0 until minOf(categories.length(), 5))
+                    .mapNotNull { categories.optJSONObject(it)?.str("name")?.takeIf(String::isNotBlank) }
+                    .joinToString(" · "))
+            }
+            if (series.title.isBlank()) throw IOException("剧集详情暂不可用")
+            RequestScope.ensureActive()
+            Detail(series.copy(id = id), episodes)
+        }
 
     private fun directoryEpisodes(id: String, expectedCount: Int): List<String> =
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(15)) {

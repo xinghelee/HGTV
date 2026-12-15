@@ -1336,14 +1336,16 @@ class ContentRepositoryTest {
     }
 
     @Test
-    fun missingComicTabDoesNotFallBackToShortResults() {
-        var requests = 0
-        val repo = repository {
-            requests++
-            """{"code":0,"search_tabs":[{"tab_type":11,"data":[]}]}"""
+    fun missingComicTabFallsBackToTheGeneralTab() {
+        val tabs = mutableListOf<String?>()
+        val repo = repository { request ->
+            tabs += request.url.queryParameter("tab_type")
+            """{"code":0,"search_tabs":[{"tab_type":11,"has_more":true,"next_offset":"20","data":[
+              {"video_data":[{"series_id":"789","title":"测试漫剧","episode_cnt":10}]}]}]}"""
         }
-        assertThrows(IOException::class.java) { repo.search("修仙", 1, ContentType.COMIC) }
-        assertEquals(1, requests)
+        assertEquals("789", repo.search("修仙", 1, ContentType.COMIC).items.single().id)
+        repo.search("修仙", 2, ContentType.COMIC)
+        assertEquals(listOf("19", "11", "11"), tabs)
     }
 
     @Test

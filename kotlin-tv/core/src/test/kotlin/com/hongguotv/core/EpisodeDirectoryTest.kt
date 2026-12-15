@@ -181,6 +181,35 @@ class EpisodeDirectoryTest {
         assertNotNull(request.header("X-Ladon"))
     }
 
+    private val challenge = "<html><script>window.byted_acrawler.init({aid:99999999,dfp:0});window.location.reload();</script></html>"
+
+    @Test fun websiteChallengeIsRetriedBeforeUsingThePage() {
+        val requests = mutableListOf<Request>()
+        val detail = repository(requests) {
+            if (requests.size == 1) challenge else web(ids)
+        }.detail(seriesId)
+        assertEquals(ids, detail.episodes)
+        assertEquals(listOf("/detail", "/detail"), requests.map { it.url.encodedPath })
+        assertTrue(requests.all { it.header("Accept").orEmpty().startsWith("text/html") })
+    }
+
+    @Test fun persistentWebsiteChallengeBuildsTheDetailFromVideoDetail() {
+        val requests = mutableListOf<Request>()
+        val body = JSONObject(videoDetail()).apply {
+            getJSONObject("data").getJSONObject("video_data").put("series_id", seriesId)
+                .put("series_title", "应用详情").put("series_cover", "https://example.test/c.jpg")
+                .put("series_intro", "简介").put("episode_right_text", "全5集")
+                .put("category_schema", """[{"name":"玄幻"},{"name":"仙侠"}]""")
+        }.toString()
+        val detail = repository(requests, DeviceRegister.Registered("333", "444")) {
+            if (it.url.encodedPath == "/detail") challenge else body
+        }.detail(seriesId)
+        assertEquals(ids, detail.episodes)
+        assertEquals(Series(seriesId, "应用详情", "https://example.test/c.jpg", "简介", "全5集", "玄幻 · 仙侠"), detail.series)
+        assertEquals(4, requests.count { it.url.encodedPath == "/detail" })
+        assertEquals("/novel/player/video_detail/v1/", requests.last().url.encodedPath)
+    }
+
     @Test fun videoDetailRejectsPartialOrReorderedLists() {
         assertEquals(ids, EpisodeDirectory.parseVideoDetail(videoDetail(), 5))
         val skipped = JSONObject(videoDetail()).apply {

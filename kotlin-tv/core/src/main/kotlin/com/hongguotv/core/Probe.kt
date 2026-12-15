@@ -795,6 +795,30 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.contains("--details")) {
+        val ids = args.filter { it.matches(Regex("[0-9]{6,30}")) }
+        val m = ContentRepository::class.java.getDeclaredMethod("appDetail", String::class.java).apply { isAccessible = true }
+        for (id in ids) {
+            val a = m.invoke(repository, id) as Detail
+            println("app  $id ${a.series.title} | ${a.series.badge} | ${a.series.tags} | eps=${a.episodes.size} | cover=${a.series.cover.take(40)} | desc=${a.series.description.take(20)}")
+            val t0 = System.currentTimeMillis()
+            val d = runCatching { repository.detail(id) }
+            println("full $id ${d.getOrNull()?.series?.title} eps=${d.getOrNull()?.episodes?.size} err=${d.exceptionOrNull()} ms=${System.currentTimeMillis() - t0}")
+        }
+        repository.http.dispatcher.executorService.shutdown()
+        return
+    }
+    if (args.contains("--app-search")) {
+        val keyword = args.getOrNull(args.indexOf("--app-search") + 1) ?: "大佬"
+        val m = ContentRepository::class.java.getDeclaredMethod("appSearch", String::class.java, Int::class.javaPrimitiveType, ContentType::class.java)
+        m.isAccessible = true
+        try {
+            val r = m.invoke(repository, keyword, 1, ContentType.SHORT) as CatalogPage
+            println("appSearch items=${r.items.size}; hasMore=${r.hasMore}; titles=${r.items.take(5).joinToString { it.title + "#" + it.id }}")
+        } catch (e: java.lang.reflect.InvocationTargetException) { println("appSearch error: ${e.targetException}") }
+        repository.http.dispatcher.executorService.shutdown()
+        return
+    }
     if (args.contains("--search-all")) {
         try {
             val keyword = args.getOrNull(args.indexOf("--search-all") + 1) ?: "大佬"
