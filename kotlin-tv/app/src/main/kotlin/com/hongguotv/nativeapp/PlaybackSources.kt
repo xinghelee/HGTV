@@ -34,8 +34,7 @@ internal fun playbackFailureSummary(problem: Throwable): String {
     val causes = generateSequence(problem) { it.cause }.take(8).toList()
     if (causes.any { it is com.hongguotv.core.PlaybackDeviceRegistrationException })
         return "播放设备注册失败"
-    if (causes.any { it is NoPlayableQualityException })
-        return "本集低档为 VVC（bytevc2）编码，电视无法解码，可尝试其他集数"
+    causes.filterIsInstance<NoPlayableQualityException>().firstOrNull()?.let { return it.message!! }
     if (causes.any { it is EmptyPlaybackResponseException }) return "播放信息接口返回空响应"
     causes.filterIsInstance<ContentHttpException>().firstOrNull()?.let {
         return "播放信息请求失败（HTTP ${it.statusCode}）"
@@ -210,8 +209,11 @@ private class RecentSourceValidation(
  * 阶梯非空但没有任何一档能被本机解码（bytevc2 锁定集的确定性结果）：重试只会得到同一结果，
  * 上层不应再进入自动恢复预算；手动重试保留（服务端转码推进后该集供给可能翻转为 bytevc1）。
  */
-internal class NoPlayableQualityException :
-    java.io.IOException("本集低档为 VVC（bytevc2）编码，电视无法解码，可尝试其他集数")
+internal class NoPlayableQualityException(vvc: Boolean = true) :
+    java.io.IOException(
+        if (vvc) "本集低档为 VVC（bytevc2）编码，电视无法解码，可尝试其他集数"
+        else "这台电视无法解码本集的任何清晰度，可尝试其他集数"
+    )
 
 /**
  * 试播后移换集：候选集固定为前三集（绝对上限，试播兜底不无限后移），从 start 集起依次尝试，
@@ -247,9 +249,10 @@ internal fun openStream(
     initialBytes: Int = 256 * 1024,
     metadataAhead: List<String> = emptyList(),
     speculative: Boolean = false,
+    forgiveLearnedFailures: () -> Boolean = CodecCapabilities::forgiveLearned,
     supportsTrack: (VideoTracks.Track?) -> Boolean,
 ): OpenedStream? {
-    fun prepare(ladder: StreamLadder): OpenedStream? {
+    fun prepare(ladder: StreamLadder, forgiven: Boolean = false): OpenedStream? {
         for (rendition in ladder.playbackOrder(maxQuality, supportsRendition)) {
             val video = RemoteVideo(http, rendition.toStreamInfo())
             try {
@@ -271,8 +274,14 @@ internal fun openStream(
                 throw error
             }
         }
-        if (ladder.renditions.isNotEmpty()) throw NoPlayableQualityException()
-        return null
+        if (ladder.renditions.isEmpty()) return null
+        // Learned failures are often transient (decoder still held by a preview, a busy weak TV);
+        // once they cover every tier, forget them and try again rather than lock the device out.
+        if (!forgiven && forgiveLearnedFailures()) {
+            Log.w("HongguoTV", "Every tier was blocked by learned decoder failures; cleared them and retrying")
+            return prepare(ladder, forgiven = true)
+        }
+        throw NoPlayableQualityException(ladder.renditions.any { it.codec.lowercase() in setOf("bytevc2", "bvc2") })
     }
 
     var validation: RecentSourceValidation? = null

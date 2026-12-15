@@ -87,6 +87,29 @@ class PlaybackSourceRecoveryTest {
     }
 
     @Test
+    fun learnedFailuresBlockingEveryTierAreForgivenOnce() {
+        val fixture = Fixture()
+        var learned = true
+        var forgiven = 0
+        val opened = openStream(fixture.http, fixture.repository, "10101", 720, { true }, fixture.recentSources,
+            forgiveLearnedFailures = { forgiven++; learned.also { learned = false } }) { !learned }
+        checkNotNull(opened).use { assertEquals(16L, it.video.total) }
+        assertEquals(1, forgiven)
+    }
+
+    @Test
+    fun genuinelyUndecodableNonVvcLadderSaysSoWithoutBlamingVvc() {
+        val fixture = Fixture()
+        var forgiven = 0
+        val error = assertThrows(NoPlayableQualityException::class.java) {
+            openStream(fixture.http, fixture.repository, "10101", 720, { true }, fixture.recentSources,
+                forgiveLearnedFailures = { forgiven++; false }) { false }
+        }
+        assertEquals(1, forgiven)
+        assertEquals("这台电视无法解码本集的任何清晰度，可尝试其他集数", playbackFailureSummary(error))
+    }
+
+    @Test
     fun usesSameCdnWhenBothModelsReturnEmptyAndDoesNotExtendTheCacheLifetime() {
         val fixture = Fixture().apply { warm() }
         val playerRepository = ContentRepository(fixture.http, playbackSession = fixture.session)

@@ -533,7 +533,7 @@ fun main(args: Array<String>) {
         val episodeId = args.getOrNull(idx + 1) ?: error("用法: --ladder <episodeId>")
         val repository = ContentRepository()
         try {
-            val ladder = repository.streamLadder(episodeId)
+            val ladder = if (args.contains("--compat")) repository.streamLadderWithCompatibility(episodeId) else repository.streamLadder(episodeId)
             if (ladder.renditions.isEmpty()) {
                 println("ladder episode=$episodeId; result=EMPTY")
             } else {
@@ -800,7 +800,7 @@ fun main(args: Array<String>) {
         val m = ContentRepository::class.java.getDeclaredMethod("appDetail", String::class.java).apply { isAccessible = true }
         for (id in ids) {
             val a = m.invoke(repository, id) as Detail
-            println("app  $id ${a.series.title} | ${a.series.badge} | ${a.series.tags} | eps=${a.episodes.size} | cover=${a.series.cover.take(40)} | desc=${a.series.description.take(20)}")
+            println("app  $id ${a.series.title} | ${a.series.badge} | ${a.series.tags} | eps=${a.episodes.size} first=${a.episodes.take(3)} | cover=${a.series.cover.take(40)} | desc=${a.series.description.take(20)}")
             val t0 = System.currentTimeMillis()
             val d = runCatching { repository.detail(id) }
             println("full $id ${d.getOrNull()?.series?.title} eps=${d.getOrNull()?.episodes?.size} err=${d.exceptionOrNull()} ms=${System.currentTimeMillis() - t0}")

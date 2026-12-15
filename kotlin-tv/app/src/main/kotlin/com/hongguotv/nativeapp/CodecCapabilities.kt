@@ -96,6 +96,14 @@ object CodecCapabilities {
 
     fun learnedCount() = lessons.size()
 
+    /** Clears every learned failure; true when there was something to forget. */
+    fun forgiveLearned(): Boolean {
+        if (lessons.size() == 0) return false
+        android.util.Log.w("HongguoTV", "Forgetting learned decoder failures: ${lessons.keys()}")
+        resetLearned()
+        return true
+    }
+
     fun logDeviceCapabilities() {
         if (logged) return
         logged = true
